@@ -1,3 +1,7 @@
+# Only allow specific files for this tool
 /*
 !index.html
 !.gitignore
+!.github/
+!.github/workflows/
+!.github/workflows/static.yml
