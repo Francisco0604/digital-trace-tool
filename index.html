@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Trace Tool - Village Boundary Mapper</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Leaflet Geoman CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css" />
+    <!-- Leaflet Geocoder CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.css" />
+    
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            width: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* Floating Export Button */
+        .export-control {
+            background: #27ae60;
+            padding: 12px 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            cursor: pointer;
+            font-weight: bold;
+            color: white;
+            border: 2px solid #2ecc71;
+            transition: all 0.2s ease;
+            z-index: 1000;
+            font-size: 1.1rem; /* Larger for accessibility */
+        }
+
+        .export-control:hover {
+            background: #2ecc71;
+            transform: scale(1.05);
+        }
+
+        /* Modal Styles */
+        #modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.7);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 2000;
+            backdrop-filter: blur(4px);
+        }
+
+        .modal-content {
+            background: white;
+            padding: 30px;
+            border-radius: 15px;
+            width: 400px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.4);
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .modal-header {
+            font-size: 1.4rem;
+            font-weight: bold;
+            color: #2c3e50;
+            margin-bottom: 5px;
+            border-bottom: 2px solid #ecf0f1;
+            padding-bottom: 12px;
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .form-group label {
+            font-size: 1rem;
+            color: #34495e;
+            font-weight: 700;
+        }
+
+        .form-group input, .form-group select {
+            padding: 12px;
+            border: 2px solid #bdc3c7;
+            border-radius: 8px;
+            font-size: 1.1rem;
+        }
+
+        .form-group input:focus, .form-group select:focus {
+            border-color: #3498db;
+            outline: none;
+        }
+
+        .modal-footer {
+            display: flex;
+            justify-content: flex-end;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        .btn {
+            padding: 12px 25px;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 1rem;
+            transition: all 0.2s;
+        }
+
+        .btn-save { background: #27ae60; color: white; }
+        .btn-cancel { background: #e74c3c; color: white; }
+        .btn:hover { opacity: 0.9; transform: translateY(-2px); }
+
+        /* Accessibility tweaks for Leaflet controls */
+        .leaflet-control-geocoder {
+            min-width: 300px !important;
+            min-height: 40px !important;
+            font-size: 1.1rem !important;
+            margin-top: 15px !important;
+            margin-left: 15px !important;
+        }
+        
+        .leaflet-pm-toolbar {
+            transform: scale(1.2); /* Make drawing tools bigger */
+            transform-origin: top left;
+            margin-top: 15px !important;
+            margin-left: 15px !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+
+    <!-- Metadata Modal -->
+    <div id="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">Save Boundary Information</div>
+            
+            <div class="form-group">
+                <label for="place-name">Name of this Place</label>
+                <input type="text" id="place-name" placeholder="e.g. Sundar Vasti">
+            </div>
+
+            <div class="form-group">
+                <label for="feature-type">Type of Place</label>
+                <select id="feature-type">
+                    <option value="Vasti / Hamlet">Vasti / Hamlet (Smaller)</option>
+                    <option value="Revenue Village">Revenue Village (Larger)</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="parent-village">Main Village Name (Parent)</label>
+                <input type="text" id="parent-village" placeholder="Name of main village">
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-cancel" id="btn-cancel">Cancel / Delete</button>
+                <button class="btn btn-save" id="btn-save">Confirm & Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Leaflet Geoman JS -->
+    <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.min.js"></script>
+    <!-- Leaflet Geocoder JS -->
+    <script src="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.js"></script>
+
+    <script>
+        // --- Initialization ---
+        
+        // Initialize Map
+        const map = L.map('map').setView([19.0760, 72.8777], 13);
+
+        // Google Hybrid Tile Layer (Satellite + Roads + Labels)
+        // lyrs=y is Hybrid (Satellite + Overlays)
+        const googleHybrid = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+            maxZoom: 20,
+            attribution: 'Map data &copy; Google'
+        }).addTo(map);
+
+        // Add Search Control (Geocoder)
+        L.Control.geocoder({
+            defaultMarkGeocode: true,
+            placeholder: "Search for a village or place...",
+            errorMessage: "Location not found."
+        }).addTo(map);
+
+        // Styling for finalized polygons
+        const polygonStyle = {
+            color: '#00d2ff', // Turquoise
+            fillColor: '#00d2ff',
+            fillOpacity: 0.4,
+            weight: 3
+        };
+
+        // Geoman Toolbar Configuration
+        map.pm.addControls({
+            position: 'topleft',
+            drawPolygon: true,
+            editMode: true,
+            dragMode: true,
+            removalMode: true,
+            drawMarker: false,
+            drawPolyline: false,
+            drawRectangle: false,
+            drawCircle: false,
+            drawCircleMarker: false,
+            drawText: false,
+            cutPolygon: false,
+            rotateMode: false,
+        });
+
+        // Set global options for drawing
+        map.pm.setGlobalOptions({
+            pathOptions: polygonStyle
+        });
+
+        // --- Logic & State ---
+
+        let lastCreatedLayer = null;
+        const featuresCollection = new Map(); // Store layers by their internal Leaflet ID
+
+        const modal = document.getElementById('modal-overlay');
+        const saveBtn = document.getElementById('btn-save');
+        const cancelBtn = document.getElementById('btn-cancel');
+
+        // Capture pm:create event
+        map.on('pm:create', (e) => {
+            const { layer } = e;
+            if (layer instanceof L.Polygon) {
+                lastCreatedLayer = layer;
+                openModal();
+            }
+        });
+
+        // Handle deletion via removal tool
+        map.on('pm:remove', (e) => {
+            const { layer } = e;
+            const id = L.stamp(layer);
+            if (featuresCollection.has(id)) {
+                featuresCollection.delete(id);
+                console.log(`Layer ${id} removed from session.`);
+            }
+        });
+
+        function openModal() {
+            // Reset fields
+            document.getElementById('place-name').value = '';
+            document.getElementById('parent-village').value = '';
+            document.getElementById('feature-type').selectedIndex = 0;
+            
+            modal.style.display = 'flex';
+        }
+
+        function closeModal() {
+            modal.style.display = 'none';
+        }
+
+        saveBtn.addEventListener('click', () => {
+            const name = document.getElementById('place-name').value || "Unnamed";
+            const type = document.getElementById('feature-type').value;
+            const parent = document.getElementById('parent-village').value || "Unknown";
+            const timestamp = new Date().toISOString();
+
+            if (lastCreatedLayer) {
+                // Attach metadata to the layer properties for GeoJSON export
+                lastCreatedLayer.feature = lastCreatedLayer.feature || { type: "Feature", properties: {} };
+                lastCreatedLayer.feature.properties = {
+                    name: name,
+                    type: type,
+                    parent_village: parent,
+                    created_at: timestamp
+                };
+
+                // Add to our collection
+                featuresCollection.set(L.stamp(lastCreatedLayer), lastCreatedLayer);
+                
+                // Add a popup for quick reference
+                lastCreatedLayer.bindPopup(`<b>${name}</b><br>${type}<br>Parent: ${parent}`).openPopup();
+            }
+            
+            closeModal();
+            lastCreatedLayer = null;
+        });
+
+        cancelBtn.addEventListener('click', () => {
+            if (lastCreatedLayer) {
+                map.removeLayer(lastCreatedLayer);
+            }
+            closeModal();
+            lastCreatedLayer = null;
+        });
+
+        // --- Export Functionality ---
+
+        // Custom Control for Export
+        const ExportControl = L.Control.extend({
+            options: { position: 'topright' },
+            onAdd: function() {
+                const container = L.DomUtil.create('div', 'export-control');
+                container.innerHTML = '📤 Export Session GeoJSON';
+                
+                container.onclick = (e) => {
+                    e.stopPropagation();
+                    exportGeoJSON();
+                };
+                
+                return container;
+            }
+        });
+        map.addControl(new ExportControl());
+
+        function exportGeoJSON() {
+            const geojson = {
+                type: "FeatureCollection",
+                features: []
+            };
+
+            featuresCollection.forEach((layer) => {
+                const feature = layer.toGeoJSON();
+                // Ensure properties are properly mapped (some Leaflet versions differ)
+                feature.properties = layer.feature.properties;
+                geojson.features.push(feature);
+            });
+
+            if (geojson.features.length === 0) {
+                alert("No features drawn yet!");
+                return;
+            }
+
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(geojson, null, 4));
+            const downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            downloadAnchorNode.setAttribute("download", "drawn_boundaries.geojson");
+            document.body.appendChild(downloadAnchorNode);
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+        }
+    </script>
+</body>
+</html>
