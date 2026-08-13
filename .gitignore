@@ -1,6 +1,7 @@
 # Only allow specific files for this tool
 /*
 !index.html
+!README.md
 !.gitignore
 !.github/
 !.github/workflows/
